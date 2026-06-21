@@ -12,7 +12,14 @@ namespace ClinicAppointmentSystem
 
         public string DisplayName
         {
-            get { return string.Format("{0} - {1} ({2}, {3}, {4})", Id, Name, Department, ClinicTime, Location); }
+            get
+            {
+                if (Id == "ALL")
+                {
+                    return string.Format("{0} (顯示{1}所有門診)", Name, Department);
+                }
+                return string.Format("{0} - {1} ({2}, {3}, {4})", Id, Name, Department, ClinicTime, Location);
+            }
         }
     }
 

@@ -9,26 +9,24 @@ namespace ClinicAppointmentSystem
     public sealed class MainForm : Form
     {
         private readonly ClinicRepository repository = new ClinicRepository();
+        private readonly ComboBox deptComboBox = new ComboBox();
         private readonly ComboBox doctorComboBox = new ComboBox();
+        private readonly ComboBox dateComboBox = new ComboBox();
         private readonly DateTimePicker datePicker = new DateTimePicker();
-        private readonly DataGridView appointmentsGrid = new DataGridView();
         private readonly DataGridView doctorsGrid = new DataGridView();
         private readonly Panel sideMenuPanel = new Panel();
         private readonly FlowLayoutPanel clinicLightsPanel = new FlowLayoutPanel();
-        private readonly Label progressLabel = new Label();
         private readonly Label lightSummaryLabel = new Label();
         private readonly Label nextNumberLabel = new Label();
         private readonly Label fileInfoLabel = new Label();
         private readonly TextBox patientNameTextBox = new TextBox();
         private readonly Button reserveButton = new Button();
-        private readonly Button markSeenButton = new Button();
-        private readonly Button markWaitingButton = new Button();
-        private readonly Button cancelButton = new Button();
         private readonly Button refreshButton = new Button();
         private readonly ToolTip toolTip = new ToolTip();
         private readonly List<Doctor> doctors;
         private bool sideMenuExpanded = true;
         private bool isLoadingSelection;
+        private bool isRefreshingAppointments = false;
         private DateTime loadedDate;
         private string loadedDoctorId;
         private Panel headerPanel;
@@ -39,19 +37,41 @@ namespace ClinicAppointmentSystem
         private readonly Panel adminDoctorActionsPanel = new Panel();
         private readonly ComboBox deptFilterComboBox = new ComboBox();
         private readonly TableLayoutPanel calendarTable = new TableLayoutPanel();
+        private readonly TabControl tabs = new TabControl();
+        private readonly TabPage overviewTab = new TabPage("門診預約總覽");
+        private readonly DataGridView overviewDatesGrid = new DataGridView();
+        private readonly DataGridView overviewPatientsGrid = new DataGridView();
+        private readonly Button overviewMarkSeenButton = new Button();
+        private readonly Button overviewMarkWaitingButton = new Button();
+        private readonly Button overviewCancelButton = new Button();
+        private readonly Button overviewSwitchToMainButton = new Button();
+
+        private static readonly Doctor AllDoctorsOption = new Doctor
+        {
+            Id = "ALL",
+            Name = "不限醫生",
+            Department = "全部",
+            ClinicTime = "",
+            Location = ""
+        };
 
         public MainForm()
         {
             doctors = repository.LoadDoctors();
+            doctors.Insert(0, AllDoctorsOption);
             Text = "門診預約掛號系統 Clinic Appointment System";
             ClientSize = new Size(1280, 720);
             MinimumSize = new Size(1180, 680);
             StartPosition = FormStartPosition.CenterScreen;
+            WindowState = FormWindowState.Maximized;
             Font = new Font("Microsoft JhengHei UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
 
             BuildLayout();
             LoadDoctors();
             PopulateDeptFilter();
+            PopulateLeftDeptComboBox();
+            PopulateDateComboBox(SelectedDoctor);
+            ToggleDateSelectionControl(SelectedDoctor);
             RefreshAppointments();
             RefreshCalendar();
         }
@@ -131,34 +151,55 @@ namespace ClinicAppointmentSystem
             Label filterTitle = CreateSectionTitle("查詢條件");
             left.Controls.Add(filterTitle);
 
+            Label deptLabel = CreateFieldLabel("科別");
+            deptLabel.Top = 52;
+            left.Controls.Add(deptLabel);
+
+            deptComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
+            deptComboBox.Left = 18;
+            deptComboBox.Top = 82;
+            deptComboBox.Width = 290;
+            deptComboBox.SelectedIndexChanged += DeptComboBox_SelectedIndexChanged;
+            left.Controls.Add(deptComboBox);
+            toolTip.SetToolTip(deptComboBox, "依科別篩選醫生名單");
+
             Label doctorLabel = CreateFieldLabel("醫生");
-            doctorLabel.Top = 52;
+            doctorLabel.Top = 122;
             left.Controls.Add(doctorLabel);
 
             doctorComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
             doctorComboBox.Left = 18;
-            doctorComboBox.Top = 82;
+            doctorComboBox.Top = 152;
             doctorComboBox.Width = 290;
             doctorComboBox.SelectedIndexChanged += SelectionChanged_SaveThenRefresh;
             left.Controls.Add(doctorComboBox);
             toolTip.SetToolTip(doctorComboBox, "篩選指定醫生的看診紀錄與班表");
 
             Label dateLabel = CreateFieldLabel("日期");
-            dateLabel.Top = 122;
+            dateLabel.Top = 192;
             left.Controls.Add(dateLabel);
 
+            dateComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
+            dateComboBox.Left = 18;
+            dateComboBox.Top = 222;
+            dateComboBox.Width = 290;
+            dateComboBox.SelectedIndexChanged += SelectionChanged_SaveThenRefresh;
+            left.Controls.Add(dateComboBox);
+            toolTip.SetToolTip(dateComboBox, "篩選指定日期的看診紀錄");
+
             datePicker.Left = 18;
-            datePicker.Top = 152;
+            datePicker.Top = 222;
             datePicker.Width = 290;
             datePicker.Format = DateTimePickerFormat.Custom;
             datePicker.CustomFormat = "yyyy-MM-dd";
+            datePicker.Visible = false;
             datePicker.ValueChanged += SelectionChanged_SaveThenRefresh;
             left.Controls.Add(datePicker);
             toolTip.SetToolTip(datePicker, "篩選指定日期的看診紀錄");
 
             refreshButton.Text = "重新整理";
             refreshButton.Left = 18;
-            refreshButton.Top = 197;
+            refreshButton.Top = 267;
             refreshButton.Width = 290;
             refreshButton.Height = 36;
             refreshButton.BackColor = Color.FromArgb(65, 120, 158);
@@ -170,15 +211,15 @@ namespace ClinicAppointmentSystem
             toolTip.SetToolTip(refreshButton, "重新整理看診進度與掛號紀錄");
 
             Label registerTitle = CreateSectionTitle("新增掛號");
-            registerTitle.Top = 262;
+            registerTitle.Top = 332;
             left.Controls.Add(registerTitle);
 
             Label patientLabel = CreateFieldLabel("病患姓名");
-            patientLabel.Top = 305;
+            patientLabel.Top = 375;
             left.Controls.Add(patientLabel);
 
             patientNameTextBox.Left = 18;
-            patientNameTextBox.Top = 335;
+            patientNameTextBox.Top = 405;
             patientNameTextBox.Width = 290;
             patientNameTextBox.Height = 28;
             left.Controls.Add(patientNameTextBox);
@@ -186,7 +227,7 @@ namespace ClinicAppointmentSystem
 
             reserveButton.Text = "發放下一號並掛號";
             reserveButton.Left = 18;
-            reserveButton.Top = 378;
+            reserveButton.Top = 448;
             reserveButton.Width = 290;
             reserveButton.Height = 40;
             reserveButton.BackColor = Color.FromArgb(48, 138, 103);
@@ -198,7 +239,7 @@ namespace ClinicAppointmentSystem
             toolTip.SetToolTip(reserveButton, "依輸入的病患姓名發放下一號並新增掛號");
 
             nextNumberLabel.Left = 18;
-            nextNumberLabel.Top = 435;
+            nextNumberLabel.Top = 505;
             nextNumberLabel.Width = 290;
             nextNumberLabel.Height = 56;
             nextNumberLabel.ForeColor = Color.FromArgb(36, 72, 96);
@@ -209,7 +250,7 @@ namespace ClinicAppointmentSystem
             {
                 Text = "📂 選擇資料庫資料夾...",
                 Left = 18,
-                Top = 505,
+                Top = 575,
                 Width = 290,
                 Height = 36,
                 BackColor = Color.FromArgb(240, 240, 240),
@@ -222,7 +263,7 @@ namespace ClinicAppointmentSystem
             toolTip.SetToolTip(selectFolderBtn, "選擇包含 doctors.csv 與 appointments.txt 的資料資料夾");
 
             fileInfoLabel.Left = 18;
-            fileInfoLabel.Top = 550;
+            fileInfoLabel.Top = 620;
             fileInfoLabel.Width = 290;
             fileInfoLabel.MaximumSize = new Size(290, 0);
             fileInfoLabel.AutoSize = true;
@@ -231,77 +272,118 @@ namespace ClinicAppointmentSystem
             toolTip.SetToolTip(fileInfoLabel, repository.DataDirectory);
             left.Controls.Add(fileInfoLabel);
 
-            TabControl tabs = new TabControl
+            tabs.Dock = DockStyle.Fill;
+
+            // Configure overviewTab layout
+            overviewTab.BackColor = Color.White;
+            overviewTab.Padding = new Padding(14);
+            tabs.TabPages.Add(overviewTab);
+
+            TableLayoutPanel overviewLayout = new TableLayoutPanel
             {
-                Dock = DockStyle.Fill
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                Padding = new Padding(0),
+                Margin = new Padding(0)
             };
+            overviewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 260));
+            overviewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            overviewTab.Controls.Add(overviewLayout);
 
-            TabPage progressPage = new TabPage("當日看診進度");
-            progressPage.BackColor = Color.White;
-            progressPage.Padding = new Padding(14);
-            tabs.TabPages.Add(progressPage);
+            // Left panel in overview tab for dates list
+            Panel leftOverviewPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 10, 0) };
+            overviewLayout.Controls.Add(leftOverviewPanel, 0, 0);
 
-            TableLayoutPanel progressLayout = new TableLayoutPanel
+            Label overviewDatesLabel = new Label
+            {
+                Text = "預約日期清單",
+                Dock = DockStyle.Top,
+                Height = 30,
+                Font = new Font(Font.FontFamily, 11F, FontStyle.Bold),
+                ForeColor = Color.FromArgb(35, 65, 88)
+            };
+            leftOverviewPanel.Controls.Add(overviewDatesLabel);
+
+            ConfigureGrid(overviewDatesGrid);
+            overviewDatesGrid.Dock = DockStyle.Fill;
+            overviewDatesGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            overviewDatesGrid.AutoGenerateColumns = false;
+            overviewDatesGrid.Columns.Clear();
+            overviewDatesGrid.Columns.Add(CreateTextColumn("DateText", "日期", 150));
+            overviewDatesGrid.Columns.Add(CreateTextColumn("Count", "人數", 60));
+            overviewDatesGrid.SelectionChanged += OverviewDatesGrid_SelectionChanged;
+            leftOverviewPanel.Controls.Add(overviewDatesGrid);
+            overviewDatesGrid.BringToFront();
+
+            // Right panel in overview tab for patients list
+            TableLayoutPanel rightOverviewLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 3,
-                Padding = new Padding(0),
+                Padding = new Padding(10, 0, 0, 0),
                 Margin = new Padding(0)
             };
-            progressLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
-            progressLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            progressLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-            progressPage.Controls.Add(progressLayout);
+            rightOverviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
+            rightOverviewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            rightOverviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            overviewLayout.Controls.Add(rightOverviewLayout, 1, 0);
 
-            progressLabel.Dock = DockStyle.Fill;
-            progressLabel.AutoEllipsis = false;
-            progressLabel.Padding = new Padding(0, 6, 0, 10);
-            progressLabel.Margin = new Padding(0);
-            progressLabel.Font = new Font(Font.FontFamily, 14F, FontStyle.Bold);
-            progressLabel.ForeColor = Color.FromArgb(35, 65, 88);
-            progressLabel.TextAlign = ContentAlignment.MiddleLeft;
-            progressLayout.Controls.Add(progressLabel, 0, 0);
+            Label overviewPatientsLabel = new Label
+            {
+                Text = "掛號病患明細",
+                Dock = DockStyle.Fill,
+                Font = new Font(Font.FontFamily, 11F, FontStyle.Bold),
+                ForeColor = Color.FromArgb(35, 65, 88),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            rightOverviewLayout.Controls.Add(overviewPatientsLabel, 0, 0);
 
-            FlowLayoutPanel actionBar = new FlowLayoutPanel
+            ConfigureGrid(overviewPatientsGrid);
+            overviewPatientsGrid.Dock = DockStyle.Fill;
+            overviewPatientsGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            overviewPatientsGrid.AutoGenerateColumns = false;
+            overviewPatientsGrid.Columns.Clear();
+            overviewPatientsGrid.Columns.Add(CreateTextColumn("DoctorId", "醫生", 80));
+            overviewPatientsGrid.Columns.Add(CreateTextColumn("Number", "號碼", 60));
+            overviewPatientsGrid.Columns.Add(CreateTextColumn("PatientName", "病患姓名", 120));
+            overviewPatientsGrid.Columns.Add(CreateTextColumn("Status", "看診狀態", 90));
+            rightOverviewLayout.Controls.Add(overviewPatientsGrid, 0, 1);
+
+            FlowLayoutPanel overviewActionBar = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
-                Padding = new Padding(0, 12, 0, 0),
+                Padding = new Padding(0, 8, 0, 0),
                 WrapContents = false
             };
-            progressLayout.Controls.Add(actionBar, 0, 2);
+            rightOverviewLayout.Controls.Add(overviewActionBar, 0, 2);
 
-            markSeenButton.Text = "選取改為已診";
-            markSeenButton.Width = 125;
-            markSeenButton.Height = 36;
-            markSeenButton.Click += delegate { UpdateSelectedStatus("已診"); };
-            actionBar.Controls.Add(markSeenButton);
-            toolTip.SetToolTip(markSeenButton, "將選取的掛號紀錄狀態變更為「已診」");
+            overviewMarkSeenButton.Text = "選取改為已診";
+            overviewMarkSeenButton.Width = 120;
+            overviewMarkSeenButton.Height = 34;
+            overviewMarkSeenButton.Click += delegate { UpdateOverviewSelectedStatus("已診"); };
+            overviewActionBar.Controls.Add(overviewMarkSeenButton);
+            toolTip.SetToolTip(overviewMarkSeenButton, "將選取的掛號紀錄狀態變更為「已診」");
 
-            markWaitingButton.Text = "選取改為未診";
-            markWaitingButton.Width = 125;
-            markWaitingButton.Height = 36;
-            markWaitingButton.Click += delegate { UpdateSelectedStatus("未診"); };
-            actionBar.Controls.Add(markWaitingButton);
-            toolTip.SetToolTip(markWaitingButton, "將選取的掛號紀錄狀態變更為「未診」");
+            overviewMarkWaitingButton.Text = "選取改為未診";
+            overviewMarkWaitingButton.Width = 120;
+            overviewMarkWaitingButton.Height = 34;
+            overviewMarkWaitingButton.Click += delegate { UpdateOverviewSelectedStatus("未診"); };
+            overviewActionBar.Controls.Add(overviewMarkWaitingButton);
+            toolTip.SetToolTip(overviewMarkWaitingButton, "將選取的掛號紀錄狀態變更為「未診」");
 
-            cancelButton.Text = "取消掛號";
-            cancelButton.Width = 100;
-            cancelButton.Height = 36;
-            cancelButton.BackColor = Color.FromArgb(180, 74, 74);
-            cancelButton.ForeColor = Color.White;
-            cancelButton.FlatStyle = FlatStyle.Flat;
-            cancelButton.FlatAppearance.BorderSize = 0;
-            cancelButton.Click += CancelButton_Click;
-            actionBar.Controls.Add(cancelButton);
-            toolTip.SetToolTip(cancelButton, "取消所選取的掛號紀錄");
-
-            ConfigureGrid(appointmentsGrid);
-            appointmentsGrid.Dock = DockStyle.Fill;
-            appointmentsGrid.Margin = new Padding(0);
-            appointmentsGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            progressLayout.Controls.Add(appointmentsGrid, 0, 1);
+            overviewCancelButton.Text = "取消掛號";
+            overviewCancelButton.Width = 100;
+            overviewCancelButton.Height = 34;
+            overviewCancelButton.BackColor = Color.FromArgb(180, 74, 74);
+            overviewCancelButton.ForeColor = Color.White;
+            overviewCancelButton.FlatStyle = FlatStyle.Flat;
+            overviewCancelButton.FlatAppearance.BorderSize = 0;
+            overviewCancelButton.Click += OverviewCancelButton_Click;
+            overviewActionBar.Controls.Add(overviewCancelButton);
+            toolTip.SetToolTip(overviewCancelButton, "取消所選取的掛號紀錄");
 
             TabPage doctorsPage = new TabPage("醫師班表");
             doctorsPage.BackColor = Color.White;
@@ -466,7 +548,7 @@ namespace ClinicAppointmentSystem
             doctorsGrid.Columns.Add(CreateTextColumn("Department", "科別", 110));
             doctorsGrid.Columns.Add(CreateTextColumn("ClinicTime", "看診星期與午別", 160));
             doctorsGrid.Columns.Add(CreateTextColumn("Location", "看診地點", 110));
-            doctorsGrid.DataSource = doctors;
+            doctorsGrid.DataSource = doctors.Where(d => d.Id != "ALL").ToList();
         }
 
         private void RefreshAppointments()
@@ -477,56 +559,97 @@ namespace ClinicAppointmentSystem
                 return;
             }
 
-            List<Appointment> appointments = repository.GetDoctorAppointments(datePicker.Value.Date, doctor.Id);
-            int completed = appointments.Count(item => item.Status == "已診");
-            Appointment current = appointments.FirstOrDefault(item => item.Status != "已診");
-            bool isFuture = datePicker.Value.Date > DateTime.Today;
+            DateTime selectedDate = SelectedDate;
 
-            string currentText;
-            if (isFuture)
+            // Update next number label
+            if (doctor.Id == "ALL")
             {
-                currentText = appointments.Count == 0 ? "尚無預約" : "尚未開始看診";
+                nextNumberLabel.Text = "不限醫生模式下無法掛號";
             }
             else
             {
-                currentText = current == null
-                    ? (appointments.Count == 0 ? "尚無掛號" : "全部看診完成")
-                    : string.Format("目前進行到 {0} 號", current.Number);
+                List<Appointment> appointments = repository.GetDoctorAppointments(selectedDate, doctor.Id);
+                nextNumberLabel.Text = string.Format("下一個掛號號碼：{0} 號", appointments.Count == 0 ? 1 : appointments.Max(item => item.Number) + 1);
             }
 
-            if (isFuture)
-            {
-                progressLabel.Text = string.Format("{0}  {1}\r\n{2}\r\n預約共 {3} 人",
-                    datePicker.Value.ToString("yyyy-MM-dd"),
-                    doctor.Name,
-                    currentText,
-                    appointments.Count);
-            }
-            else
-            {
-                progressLabel.Text = string.Format("{0}  {1}\r\n{2}\r\n已診 {3} / 共 {4} 人",
-                    datePicker.Value.ToString("yyyy-MM-dd"),
-                    doctor.Name,
-                    currentText,
-                    completed,
-                    appointments.Count);
-            }
-
-            nextNumberLabel.Text = string.Format("下一個掛號號碼：{0} 號", appointments.Count == 0 ? 1 : appointments.Max(item => item.Number) + 1);
             fileInfoLabel.Text = string.Format("資料夾：\r\n{0}\r\n\r\n檔案：\r\n- doctors.csv\r\n- appointments.txt", CompactPath(repository.DataDirectory, 30));
             toolTip.SetToolTip(fileInfoLabel, repository.DataDirectory);
 
-            appointmentsGrid.AutoGenerateColumns = false;
-            appointmentsGrid.Columns.Clear();
-            appointmentsGrid.Columns.Add(CreateTextColumn("DateText", "日期", 110));
-            appointmentsGrid.Columns.Add(CreateTextColumn("DoctorId", "醫生編號", 95));
-            appointmentsGrid.Columns.Add(CreateTextColumn("Number", "掛號號碼", 95));
-            appointmentsGrid.Columns.Add(CreateTextColumn("MaskedPatientName", "病患姓名", 120));
-            appointmentsGrid.Columns.Add(CreateTextColumn("Status", "看診狀態", 110));
-            appointmentsGrid.DataSource = appointments;
-            loadedDate = datePicker.Value.Date;
+            loadedDate = selectedDate;
             loadedDoctorId = doctor.Id;
             RefreshClinicLights();
+
+            // Refresh the overview tab
+            RefreshOverviewTab();
+
+            // Select the date in overview dates grid
+            SelectDateInOverviewGrid(selectedDate);
+        }
+
+        private void ToggleDateSelectionControl(Doctor doctor)
+        {
+            if (doctor == null) return;
+            if (doctor.Id == "ALL")
+            {
+                dateComboBox.Visible = false;
+                datePicker.Visible = true;
+            }
+            else
+            {
+                dateComboBox.Visible = true;
+                datePicker.Visible = false;
+            }
+        }
+
+        private void SelectDateInOverviewGrid(DateTime date)
+        {
+            if (overviewDatesGrid.Rows.Count == 0) return;
+
+            // Prevent event loops
+            isRefreshingAppointments = true;
+
+            try
+            {
+                // Try to find the date in the grid
+                int foundIndex = -1;
+                for (int i = 0; i < overviewDatesGrid.Rows.Count; i++)
+                {
+                    if (overviewDatesGrid.Rows[i].DataBoundItem is ClinicOverviewDateItem item && item.Date.Date == date.Date)
+                    {
+                        foundIndex = i;
+                        break;
+                    }
+                }
+
+                if (foundIndex != -1)
+                {
+                    // Select it
+                    overviewDatesGrid.CurrentCell = overviewDatesGrid.Rows[foundIndex].Cells[0];
+                }
+                else
+                {
+                    // If not found (e.g. date selected via calendar/dateComboBox is a new date with no appointments yet)
+                    // We temporarily add it to the DataSource!
+                    if (overviewDatesGrid.DataSource is List<ClinicOverviewDateItem> items)
+                    {
+                        var newItem = new ClinicOverviewDateItem
+                        {
+                            Date = date.Date,
+                            DateText = string.Format("{0} ({1})", date.ToString("yyyy-MM-dd"), GetChineseDayOfWeek(date.DayOfWeek)),
+                            Count = 0
+                        };
+                        items.Insert(0, newItem);
+                        // Refresh DataSource binding
+                        overviewDatesGrid.DataSource = null;
+                        overviewDatesGrid.DataSource = items;
+                        overviewDatesGrid.CurrentCell = overviewDatesGrid.Rows[0].Cells[0];
+                    }
+                }
+            }
+            finally
+            {
+                isRefreshingAppointments = false;
+            }
         }
 
         private void ReserveButton_Click(object sender, EventArgs e)
@@ -534,7 +657,7 @@ namespace ClinicAppointmentSystem
             Doctor doctor = SelectedDoctor;
             string patientName = patientNameTextBox.Text.Trim();
 
-            if (doctor == null)
+            if (doctor == null || doctor.Id == "ALL")
             {
                 MessageBox.Show("請先選擇醫生。", "提醒", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -550,7 +673,7 @@ namespace ClinicAppointmentSystem
             Appointment appointment;
             try
             {
-                appointment = repository.AddAppointment(datePicker.Value.Date, doctor.Id, patientName);
+                appointment = repository.AddAppointment(SelectedDate, doctor.Id, patientName);
             }
             catch (InvalidOperationException ex)
             {
@@ -566,30 +689,346 @@ namespace ClinicAppointmentSystem
                 MessageBoxIcon.Information);
         }
 
-        private void UpdateSelectedStatus(string status)
+        private DateTime SelectedDate
         {
-            if (appointmentsGrid.CurrentRow == null || appointmentsGrid.CurrentRow.DataBoundItem == null)
+            get
+            {
+                Doctor doc = SelectedDoctor;
+                if (doc != null && doc.Id == "ALL")
+                {
+                    return datePicker.Value.Date;
+                }
+                if (dateComboBox.SelectedItem is ClinicDateItem item)
+                {
+                    return item.Date.Date;
+                }
+                return DateTime.Today;
+            }
+        }
+
+        private void SelectionChanged_SaveThenRefresh(object sender, EventArgs e)
+        {
+            if (isLoadingSelection)
+            {
+                return;
+            }
+
+            if (sender == doctorComboBox || sender == null)
+            {
+                PopulateDateComboBox(SelectedDoctor);
+                ToggleDateSelectionControl(SelectedDoctor);
+            }
+
+            SaveCurrentGrid();
+            RefreshAppointments();
+
+            if (tabs.SelectedTab == overviewTab)
+            {
+                RefreshOverviewTab();
+            }
+        }
+
+        private List<DayOfWeek> GetDoctorDaysOfWeek(Doctor doctor)
+        {
+            var days = new List<DayOfWeek>();
+            if (doctor == null || string.IsNullOrEmpty(doctor.ClinicTime))
+            {
+                return days;
+            }
+
+            if (doctor.ClinicTime.Contains("週一")) days.Add(DayOfWeek.Monday);
+            if (doctor.ClinicTime.Contains("週二")) days.Add(DayOfWeek.Tuesday);
+            if (doctor.ClinicTime.Contains("週三")) days.Add(DayOfWeek.Wednesday);
+            if (doctor.ClinicTime.Contains("週四")) days.Add(DayOfWeek.Thursday);
+            if (doctor.ClinicTime.Contains("週五")) days.Add(DayOfWeek.Friday);
+            if (doctor.ClinicTime.Contains("週六")) days.Add(DayOfWeek.Saturday);
+            if (doctor.ClinicTime.Contains("週日")) days.Add(DayOfWeek.Sunday);
+
+            return days;
+        }
+
+        private string GetChineseDayOfWeek(DayOfWeek day)
+        {
+            switch (day)
+            {
+                case DayOfWeek.Monday: return "週一";
+                case DayOfWeek.Tuesday: return "週二";
+                case DayOfWeek.Wednesday: return "週三";
+                case DayOfWeek.Thursday: return "週四";
+                case DayOfWeek.Friday: return "週五";
+                case DayOfWeek.Saturday: return "週六";
+                case DayOfWeek.Sunday: return "週日";
+                default: return day.ToString();
+            }
+        }
+
+        private void PopulateDateComboBox(Doctor doctor)
+        {
+            if (doctor == null)
+            {
+                dateComboBox.DataSource = null;
+                return;
+            }
+
+            var validDays = GetDoctorDaysOfWeek(doctor);
+            if (validDays.Count == 0)
+            {
+                dateComboBox.DataSource = null;
+                return;
+            }
+
+            var items = new List<ClinicDateItem>();
+            DateTime testDate = DateTime.Today;
+
+            // Generate next 8 dates
+            int count = 0;
+            for (int i = 0; i < 60 && count < 8; i++)
+            {
+                DateTime date = testDate.AddDays(i);
+                if (validDays.Contains(date.DayOfWeek))
+                {
+                    items.Add(new ClinicDateItem
+                    {
+                        Date = date,
+                        DisplayText = string.Format("{0} ({1})", date.ToString("yyyy-MM-dd"), GetChineseDayOfWeek(date.DayOfWeek))
+                    });
+                    count++;
+                }
+            }
+
+            dateComboBox.SelectedIndexChanged -= SelectionChanged_SaveThenRefresh;
+            dateComboBox.DataSource = items;
+            dateComboBox.DisplayMember = "DisplayText";
+            dateComboBox.ValueMember = "Date";
+            if (items.Count > 0)
+            {
+                dateComboBox.SelectedIndex = 0;
+            }
+            dateComboBox.SelectedIndexChanged += SelectionChanged_SaveThenRefresh;
+        }
+
+        private bool isLoadingOverview = false;
+
+        private void RefreshOverviewTab()
+        {
+            Doctor doctor = SelectedDoctor;
+            if (doctor == null)
+            {
+                overviewDatesGrid.DataSource = null;
+                overviewPatientsGrid.DataSource = null;
+                return;
+            }
+
+            isLoadingOverview = true;
+
+            string selectedDept = deptComboBox.SelectedItem as string ?? "全部";
+            var allAppointments = repository.LoadAppointments();
+            List<Appointment> filteredAppointments;
+
+            List<DateTime> combinedDates;
+            if (doctor.Id == "ALL")
+            {
+                // Load appointments for all doctors in the selected department
+                List<string> doctorIdsInDept = doctors
+                    .Where(d => d.Id != "ALL" && (selectedDept == "全部" || d.Department == selectedDept))
+                    .Select(d => d.Id)
+                    .ToList();
+
+                filteredAppointments = allAppointments
+                    .Where(a => doctorIdsInDept.Contains(a.DoctorId))
+                    .ToList();
+
+                // For "ALL" doctor mode, we show all dates that have appointments
+                combinedDates = filteredAppointments.Select(a => a.Date.Date).Distinct().OrderBy(d => d).ToList();
+            }
+            else
+            {
+                // Specific doctor mode
+                filteredAppointments = allAppointments.Where(a => a.DoctorId == doctor.Id).ToList();
+                var existingDates = filteredAppointments.Select(a => a.Date.Date).Distinct().ToList();
+
+                var validDays = GetDoctorDaysOfWeek(doctor);
+                var futureDates = new List<DateTime>();
+                if (validDays.Count > 0)
+                {
+                    DateTime today = DateTime.Today;
+                    for (int i = 0; i < 60 && futureDates.Count < 8; i++)
+                    {
+                        DateTime date = today.AddDays(i);
+                        if (validDays.Contains(date.DayOfWeek))
+                        {
+                            futureDates.Add(date);
+                        }
+                    }
+                }
+
+                combinedDates = existingDates.Union(futureDates).OrderBy(d => d).ToList();
+            }
+
+            var items = combinedDates.Select(date => new ClinicOverviewDateItem
+            {
+                Date = date,
+                DateText = string.Format("{0} ({1})", date.ToString("yyyy-MM-dd"), GetChineseDayOfWeek(date.DayOfWeek)),
+                Count = filteredAppointments.Count(a => a.Date.Date == date)
+            }).ToList();
+
+            // Store current selected row's date to restore it after reloading
+            DateTime? previousSelectedDate = null;
+            if (overviewDatesGrid.CurrentRow != null && overviewDatesGrid.CurrentRow.DataBoundItem is ClinicOverviewDateItem prevItem)
+            {
+                previousSelectedDate = prevItem.Date;
+            }
+
+            overviewDatesGrid.DataSource = items;
+            
+            // Restore selection if possible
+            if (previousSelectedDate.HasValue)
+            {
+                for (int i = 0; i < overviewDatesGrid.Rows.Count; i++)
+                {
+                    if (overviewDatesGrid.Rows[i].DataBoundItem is ClinicOverviewDateItem rowItem && rowItem.Date.Date == previousSelectedDate.Value.Date)
+                    {
+                        overviewDatesGrid.CurrentCell = overviewDatesGrid.Rows[i].Cells[0];
+                        break;
+                    }
+                }
+            }
+
+            isLoadingOverview = false;
+
+            RefreshOverviewPatients();
+        }
+
+        private void RefreshOverviewPatients()
+        {
+            if (overviewDatesGrid.CurrentRow == null || overviewDatesGrid.CurrentRow.DataBoundItem == null)
+            {
+                overviewPatientsGrid.DataSource = null;
+                return;
+            }
+
+            ClinicOverviewDateItem selectedItem = (ClinicOverviewDateItem)overviewDatesGrid.CurrentRow.DataBoundItem;
+            Doctor doctor = SelectedDoctor;
+            if (doctor == null)
+            {
+                overviewPatientsGrid.DataSource = null;
+                return;
+            }
+
+            List<Appointment> appointments;
+            if (doctor.Id == "ALL")
+            {
+                string selectedDept = deptComboBox.SelectedItem as string ?? "全部";
+                List<string> doctorIdsInDept = doctors
+                    .Where(d => d.Id != "ALL" && (selectedDept == "全部" || d.Department == selectedDept))
+                    .Select(d => d.Id)
+                    .ToList();
+
+                appointments = repository.LoadAppointments()
+                    .Where(a => a.Date.Date == selectedItem.Date.Date && doctorIdsInDept.Contains(a.DoctorId))
+                    .OrderBy(a => a.DoctorId)
+                    .ThenBy(a => a.Number)
+                    .ToList();
+            }
+            else
+            {
+                appointments = repository.GetDoctorAppointments(selectedItem.Date, doctor.Id);
+            }
+
+            overviewPatientsGrid.AutoGenerateColumns = false;
+            overviewPatientsGrid.DataSource = appointments;
+        }
+
+        private void OverviewDatesGrid_SelectionChanged(object sender, EventArgs e)
+        {
+            if (isLoadingOverview || isRefreshingAppointments)
+            {
+                return;
+            }
+
+            if (overviewDatesGrid.CurrentRow == null || overviewDatesGrid.CurrentRow.DataBoundItem == null)
+            {
+                return;
+            }
+
+            ClinicOverviewDateItem selectedItem = (ClinicOverviewDateItem)overviewDatesGrid.CurrentRow.DataBoundItem;
+            DateTime date = selectedItem.Date;
+
+            // Sync to left panel date picker / combobox
+            isLoadingSelection = true;
+            try
+            {
+                Doctor doc = SelectedDoctor;
+                if (doc != null)
+                {
+                    if (doc.Id == "ALL")
+                    {
+                        datePicker.Value = date;
+                    }
+                    else
+                    {
+                        // In combobox, we must find the item or insert/select it
+                        var items = dateComboBox.DataSource as List<ClinicDateItem>;
+                        if (items != null)
+                        {
+                            var matchedItem = items.FirstOrDefault(item => item.Date.Date == date.Date);
+                            if (matchedItem == null)
+                            {
+                                var newItem = new ClinicDateItem
+                                {
+                                    Date = date.Date,
+                                    DisplayText = string.Format("{0} ({1})", date.ToString("yyyy-MM-dd"), GetChineseDayOfWeek(date.DayOfWeek))
+                                };
+                                items.Add(newItem);
+                                items = items.OrderBy(item => item.Date).ToList();
+
+                                dateComboBox.SelectedIndexChanged -= SelectionChanged_SaveThenRefresh;
+                                dateComboBox.DataSource = null;
+                                dateComboBox.DataSource = items;
+                                dateComboBox.DisplayMember = "DisplayText";
+                                dateComboBox.ValueMember = "Date";
+                                dateComboBox.SelectedIndexChanged += SelectionChanged_SaveThenRefresh;
+                                matchedItem = items.FirstOrDefault(item => item.Date.Date == date.Date);
+                            }
+                            dateComboBox.SelectedItem = matchedItem;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                isLoadingSelection = false;
+            }
+
+            // Load right-side patient list
+            RefreshOverviewPatients();
+        }
+
+        private void UpdateOverviewSelectedStatus(string status)
+        {
+            if (overviewPatientsGrid.CurrentRow == null || overviewPatientsGrid.CurrentRow.DataBoundItem == null)
             {
                 MessageBox.Show("請先選取一筆掛號紀錄。", "提醒", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            Appointment appointment = (Appointment)appointmentsGrid.CurrentRow.DataBoundItem;
+            Appointment appointment = (Appointment)overviewPatientsGrid.CurrentRow.DataBoundItem;
             repository.UpdateStatus(appointment.Date, appointment.DoctorId, appointment.Number, status);
+            RefreshOverviewPatients();
             RefreshAppointments();
         }
 
-        private void CancelButton_Click(object sender, EventArgs e)
+        private void OverviewCancelButton_Click(object sender, EventArgs e)
         {
-            if (appointmentsGrid.CurrentRow == null || appointmentsGrid.CurrentRow.DataBoundItem == null)
+            if (overviewPatientsGrid.CurrentRow == null || overviewPatientsGrid.CurrentRow.DataBoundItem == null)
             {
                 MessageBox.Show("請先選取一筆掛號紀錄。", "提醒", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            Appointment appointment = (Appointment)appointmentsGrid.CurrentRow.DataBoundItem;
+            Appointment appointment = (Appointment)overviewPatientsGrid.CurrentRow.DataBoundItem;
             DialogResult result = MessageBox.Show(
-                string.Format("確定要取消 {0} 號 {1} 的掛號嗎？", appointment.Number, appointment.MaskedPatientName),
+                string.Format("確定要取消 {0} 號 {1} 的掛號嗎？", appointment.Number, appointment.PatientName),
                 "取消掛號",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
@@ -600,34 +1039,78 @@ namespace ClinicAppointmentSystem
             }
 
             repository.CancelAppointment(appointment.Date, appointment.DoctorId, appointment.Number);
+            RefreshOverviewTab();
             RefreshAppointments();
         }
 
-        private void SelectionChanged_SaveThenRefresh(object sender, EventArgs e)
+        private void OverviewSwitchToMainButton_Click(object sender, EventArgs e)
         {
-            if (isLoadingSelection)
+            if (overviewDatesGrid.CurrentRow == null || overviewDatesGrid.CurrentRow.DataBoundItem == null)
             {
+                MessageBox.Show("請先選取一個門診日期。", "提醒", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            SaveCurrentGrid();
+            ClinicOverviewDateItem selectedItem = (ClinicOverviewDateItem)overviewDatesGrid.CurrentRow.DataBoundItem;
+            Doctor doctor = SelectedDoctor;
+            if (doctor == null) return;
+
+            ForceSelectDateInComboBox(doctor, selectedItem.Date);
+            tabs.SelectedIndex = 0;
             RefreshAppointments();
+        }
+
+        private void ForceSelectDateInComboBox(Doctor doctor, DateTime date)
+        {
+            if (doctor == null) return;
+
+            var validDays = GetDoctorDaysOfWeek(doctor);
+            var items = new List<ClinicDateItem>();
+
+            DateTime testDate = DateTime.Today;
+            int count = 0;
+            for (int i = 0; i < 60 && count < 8; i++)
+            {
+                DateTime d = testDate.AddDays(i);
+                if (validDays.Contains(d.DayOfWeek))
+                {
+                    items.Add(new ClinicDateItem
+                    {
+                        Date = d,
+                        DisplayText = string.Format("{0} ({1})", d.ToString("yyyy-MM-dd"), GetChineseDayOfWeek(d.DayOfWeek))
+                    });
+                    count++;
+                }
+            }
+
+            bool exists = items.Any(item => item.Date.Date == date.Date);
+            if (!exists)
+            {
+                items.Add(new ClinicDateItem
+                {
+                    Date = date.Date,
+                    DisplayText = string.Format("{0} ({1})", date.ToString("yyyy-MM-dd"), GetChineseDayOfWeek(date.DayOfWeek))
+                });
+            }
+
+            items = items.OrderBy(item => item.Date).ToList();
+
+            dateComboBox.SelectedIndexChanged -= SelectionChanged_SaveThenRefresh;
+            dateComboBox.DataSource = items;
+            dateComboBox.DisplayMember = "DisplayText";
+            dateComboBox.ValueMember = "Date";
+
+            var matchedItem = items.FirstOrDefault(item => item.Date.Date == date.Date);
+            if (matchedItem != null)
+            {
+                dateComboBox.SelectedItem = matchedItem;
+            }
+            dateComboBox.SelectedIndexChanged += SelectionChanged_SaveThenRefresh;
         }
 
         private void SaveCurrentGrid()
         {
-            if (string.IsNullOrEmpty(loadedDoctorId) || appointmentsGrid.DataSource == null)
-            {
-                return;
-            }
-
-            List<Appointment> current = appointmentsGrid.DataSource as List<Appointment>;
-            if (current == null)
-            {
-                return;
-            }
-
-            repository.SaveDoctorAppointments(loadedDate, loadedDoctorId, current);
+            // Grid is read-only, changes are updated directly via repository methods
         }
 
         private void RefreshClinicLights()
@@ -641,7 +1124,7 @@ namespace ClinicAppointmentSystem
                 }
             }
             clinicLightsPanel.Controls.Clear();
-            DateTime selectedDate = datePicker.Value.Date;
+            DateTime selectedDate = SelectedDate;
             bool isFuture = selectedDate > DateTime.Today;
             List<Appointment> all = repository.LoadAppointments();
             int totalWaiting = 0;
@@ -649,6 +1132,12 @@ namespace ClinicAppointmentSystem
 
             foreach (Doctor doctor in doctors)
             {
+                var validDays = GetDoctorDaysOfWeek(doctor);
+                if (!validDays.Contains(selectedDate.DayOfWeek))
+                {
+                    continue;
+                }
+
                 List<Appointment> items = all
                     .Where(item => item.Date.Date == selectedDate && item.DoctorId == doctor.Id)
                     .OrderBy(item => item.Number)
@@ -808,7 +1297,37 @@ namespace ClinicAppointmentSystem
             }
 
             SaveCurrentGrid();
-            doctorComboBox.SelectedValue = doctor.Id;
+
+            isLoadingSelection = true;
+            try
+            {
+                // Sync the department combobox
+                deptComboBox.SelectedItem = doctor.Department;
+
+                // Reload the doctor list for this department (including the ALL option)
+                AllDoctorsOption.Department = doctor.Department;
+                List<Doctor> filteredDoctors = doctors.Where(d => d.Id == "ALL" || d.Department == doctor.Department).ToList();
+
+                doctorComboBox.DataSource = null;
+                doctorComboBox.DataSource = filteredDoctors;
+                doctorComboBox.DisplayMember = "DisplayName";
+                doctorComboBox.ValueMember = "Id";
+
+                // Select the clicked doctor
+                doctorComboBox.SelectedValue = doctor.Id;
+            }
+            finally
+            {
+                isLoadingSelection = false;
+            }
+
+            // Load dates and toggle control visibility
+            PopulateDateComboBox(doctor);
+            ToggleDateSelectionControl(doctor);
+
+            // Switch to overviewTab (index 0)
+            tabs.SelectedIndex = 0;
+            
             RefreshAppointments();
         }
 
@@ -1053,6 +1572,7 @@ namespace ClinicAppointmentSystem
 
             doctors.Clear();
             doctors.AddRange(repository.LoadDoctors());
+            doctors.Insert(0, AllDoctorsOption);
 
             doctorComboBox.DataSource = null;
             doctorComboBox.DataSource = doctors;
@@ -1060,11 +1580,14 @@ namespace ClinicAppointmentSystem
             doctorComboBox.ValueMember = "Id";
 
             doctorsGrid.DataSource = null;
-            doctorsGrid.DataSource = doctors;
+            doctorsGrid.DataSource = doctors.Where(d => d.Id != "ALL").ToList();
 
             isLoadingSelection = false;
 
             PopulateDeptFilter();
+            PopulateLeftDeptComboBox();
+            PopulateDateComboBox(SelectedDoctor);
+            ToggleDateSelectionControl(SelectedDoctor);
             RefreshAppointments();
             RefreshCalendar();
         }
@@ -1083,6 +1606,52 @@ namespace ClinicAppointmentSystem
         private void DeptFilterComboBox_Changed(object sender, EventArgs e)
         {
             RefreshCalendar();
+        }
+
+        private void PopulateLeftDeptComboBox()
+        {
+            var depts = doctors
+                .Where(d => d.Id != "ALL")
+                .Select(d => d.Department)
+                .Distinct()
+                .OrderBy(d => d)
+                .ToList();
+            depts.Insert(0, "全部");
+
+            deptComboBox.SelectedIndexChanged -= DeptComboBox_SelectedIndexChanged;
+            deptComboBox.DataSource = depts;
+            deptComboBox.SelectedIndex = 0;
+            deptComboBox.SelectedIndexChanged += DeptComboBox_SelectedIndexChanged;
+        }
+
+        private void DeptComboBox_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            string selectedDept = deptComboBox.SelectedItem as string ?? "全部";
+
+            isLoadingSelection = true;
+
+            List<Doctor> filteredDoctors;
+            if (selectedDept == "全部")
+            {
+                AllDoctorsOption.Department = "全部";
+                filteredDoctors = doctors.ToList();
+            }
+            else
+            {
+                AllDoctorsOption.Department = selectedDept;
+                filteredDoctors = doctors.Where(d => d.Id == "ALL" || d.Department == selectedDept).ToList();
+            }
+
+            doctorComboBox.DataSource = null;
+            doctorComboBox.DataSource = filteredDoctors;
+            doctorComboBox.DisplayMember = "DisplayName";
+            doctorComboBox.ValueMember = "Id";
+
+            isLoadingSelection = false;
+
+            PopulateDateComboBox(SelectedDoctor);
+
+            SelectionChanged_SaveThenRefresh(null, null);
         }
 
         private void RefreshCalendar()
@@ -1535,5 +2104,18 @@ namespace ClinicAppointmentSystem
             AcceptButton = okButton;
             CancelButton = cancelButton;
         }
+    }
+
+    public class ClinicDateItem
+    {
+        public DateTime Date { get; set; }
+        public string DisplayText { get; set; }
+    }
+
+    public class ClinicOverviewDateItem
+    {
+        public DateTime Date { get; set; }
+        public string DateText { get; set; }
+        public int Count { get; set; }
     }
 }
